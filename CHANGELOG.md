@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.24.0] - 2026-12-06
+
+### Features
+
+- **release:** refuse to release a tag whose CI hasn't passed, closes #65 ([6fbf4ea](https://github.com/versatiles-org/node-release-tool/commit/6fbf4eab9bf87ba7774b857bd93baa4349cb716f))
+
+### Chores
+
+- update dependencies to latest versions ([8653a29](https://github.com/versatiles-org/node-release-tool/commit/8653a2991a0f27970cb073b537c31538d45f9528))
+
 ## [2.23.1] - 2026-11-27
 
 ### Breaking Changes
