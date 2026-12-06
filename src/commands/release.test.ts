@@ -176,6 +176,14 @@ describe('startRelease', () => {
 	const version = () =>
 		(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as { version: string }).version;
 
+	it('marks the tag with --skip-ci-check, and does not wait for CI', async () => {
+		state.ciRuns = () => [run('CI', 'head-sha', { status: 'in_progress', conclusion: '' })];
+		await startRelease(directory, { yes: true, skipCiCheck: true, sleep, now, date });
+
+		expect(gitCommands()).toContain('tag --annotate v1.1.0 -m Release v1.1.0 -m CI check skipped');
+		expect(successes()).not.toContain('CI passed on this commit');
+	});
+
 	it('releases the recommended version', async () => {
 		await startRelease(directory, { yes: true, sleep, now, date });
 

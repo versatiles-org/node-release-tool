@@ -20,6 +20,7 @@ jobs:
    build:
       uses: ./.github/workflows/release.yml
       permissions:
+         actions: read # CI runs of the tagged commit
          contents: read
       with:
          vrt: npx tsx src/index.ts

@@ -13,6 +13,8 @@ export interface ReleaseCheckOptions {
 	notesFile?: string;
 	/** File to append the GitHub Actions outputs to (default: `$GITHUB_OUTPUT`, if set). */
 	outputFile?: string;
+	/** Commit on which CI had not passed when the release was made with `--skip-ci-check`. The notes say so. */
+	ciSkippedOn?: string;
 }
 
 /**
@@ -62,7 +64,10 @@ export function releaseCheck(directory: string, tag: string, options: ReleaseChe
 
 	const changelogPath = resolve(directory, 'CHANGELOG.md');
 	if (!existsSync(changelogPath)) throw releaseError('CHANGELOG.md not found');
-	const notes = changelogSection(readFileSync(changelogPath, 'utf8'), version);
+	let notes = changelogSection(readFileSync(changelogPath, 'utf8'), version);
+	if (options.ciSkippedOn !== undefined) {
+		notes = `> [!WARNING]\n> Released with \`--skip-ci-check\`: CI had not passed on ${options.ciSkippedOn.slice(0, 9)}.\n\n${notes}`;
+	}
 
 	const result: ReleaseCheckResult = {
 		version,

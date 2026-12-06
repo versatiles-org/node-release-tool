@@ -43,6 +43,13 @@ describe('releaseCheck', () => {
 		);
 	});
 
+	it('warns in the notes if CI was skipped', () => {
+		releaseCheck(directory, 'v1.2.0', { notesFile: 'notes.md', outputFile: '', ciSkippedOn: 'a'.repeat(40) });
+		expect(readFileSync(join(directory, 'notes.md'), 'utf8')).toBe(
+			'> [!WARNING]\n> Released with `--skip-ci-check`: CI had not passed on aaaaaaaaa.\n\n- notes\n',
+		);
+	});
+
 	it('gives prereleases the dist-tag "next"', () => {
 		writePackage('.', { name: 'root', version: '2.0.0-rc.0' });
 		writeFileSync(join(directory, 'CHANGELOG.md'), '## [2.0.0-rc.0]\n\n- rc\n');

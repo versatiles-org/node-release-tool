@@ -257,6 +257,7 @@ So no npm login is needed on the maintainer's machine, npm gets what CI tested, 
       build:
          uses: versatiles-org/node-release-tool/.github/workflows/release.yml@vX.Y.Z
          permissions:
+            actions: read # CI runs of the tagged commit
             contents: read
 
       # npm only accepts trusted publishing from the workflow file configured on npmjs.com,
@@ -285,6 +286,8 @@ So no npm login is needed on the maintainer's machine, npm gets what CI tested, 
    ```
 
    Replace `vX.Y.Z` with the release of this tool that the project uses. The reusable workflow runs `npm run check` and the `vrt` of the project's devDependencies; the inputs `check-script` and `vrt` change that. A project without public packages can drop `environment: npm` and `id-token: write`: it only gets the GitHub release.
+
+   The workflow releases a tag only if CI has passed on `main`: on the parent of the release commit `vrt release` makes, or on the tagged commit if it is another one. So a tag pushed by hand cannot skip CI. A tag made with `vrt release --skip-ci-check` is released anyway, with a warning in the run and in the release notes. Since 2.24.0 the `build` job needs `actions: read` for this, and the project's devDependency must be `@versatiles/release-tool` 2.24.0 or newer.
 
 4. Set `scripts.release` in `package.json` to `vrt release`.
 
@@ -519,7 +522,7 @@ Options:
   --resume         Finish the unfinished release of the current version without
                    asking.
   --skip-ci-check  Do not require passing CI runs on the released commit
-                   (emergencies only).
+                   (emergencies only). The tag and the release notes say so.
   -y, --yes        Ask nothing: take the recommended version and confirm
                    everything.
 
@@ -541,6 +544,9 @@ Arguments:
   tag             The tag to release, e.g. "v1.2.3".
 
 Options:
+  --ci            Also check that CI has passed on main: on the parent of a
+                  "release: <tag>" commit, otherwise on the tagged commit. A tag
+                  made with --skip-ci-check only gets a warning. Needs gh.
   -h, --help      display help for command
   --notes <file>  Write the release notes to this file.
 ```

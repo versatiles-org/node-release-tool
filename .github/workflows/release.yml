@@ -47,6 +47,7 @@ jobs:
       name: Verify, test and pack
       runs-on: ubuntu-latest
       permissions:
+         actions: read # CI runs of the tagged commit
          contents: read
       outputs:
          version: ${{ steps.check.outputs.version }}
@@ -78,9 +79,14 @@ jobs:
          - name: Install dependencies
            run: npm ci
 
-         - name: Check tag, versions and release notes
+         # vrt release waits for CI before it tags, but a tag can be pushed by hand. Checks that
+         # CI passed on the parent of the release commit, or on the tagged commit itself. A tag
+         # made with `vrt release --skip-ci-check` only gets a warning, also in the release notes.
+         - name: Check CI, tag, versions and release notes
            id: check
-           run: ${{ inputs.vrt }} release-check "$GITHUB_REF_NAME" --notes release/notes.md
+           env:
+              GH_TOKEN: ${{ github.token }}
+           run: ${{ inputs.vrt }} release-check "$GITHUB_REF_NAME" --ci --notes release/notes.md
 
          - name: Lint, typecheck, build and test
            run: npm run "${{ inputs.check-script }}"

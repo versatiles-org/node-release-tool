@@ -10,6 +10,8 @@ import { generateCommandDocumentation } from './commands/doc-command.js';
 import { release } from './commands/release-npm.js';
 import { startRelease } from './commands/release.js';
 import { releaseCheck } from './commands/release-check.js';
+import { checkReleaseCi } from './lib/release-ci.js';
+import { Shell } from './core/shell.js';
 import { releasePack } from './commands/release-pack.js';
 import { releasePublish } from './commands/release-publish.js';
 import { formatError } from './core/errors.js';
@@ -353,7 +355,10 @@ program
 	)
 	.option('-n, --dry-run', 'Run the checks and show what would happen, but change nothing.')
 	.option('-y, --yes', 'Ask nothing: take the recommended version and confirm everything.')
-	.option('--skip-ci-check', 'Do not require passing CI runs on the released commit (emergencies only).')
+	.option(
+		'--skip-ci-check',
+		'Do not require passing CI runs on the released commit (emergencies only). The tag and the release notes say so.',
+	)
 	.option('--resume', 'Finish the unfinished release of the current version without asking.')
 	.addHelpText(
 		'after',
@@ -391,8 +396,15 @@ program
 	)
 	.argument('<tag>', 'The tag to release, e.g. "v1.2.3".')
 	.option('--notes <file>', 'Write the release notes to this file.')
-	.action(async (tag: string, opts: { notes?: string }) => {
-		await reportErrors(async () => releaseCheck(process.cwd(), tag, { notesFile: opts.notes }));
+	.option(
+		'--ci',
+		'Also check that CI has passed on main: on the parent of a "release: <tag>" commit, otherwise on the tagged commit. A tag made with --skip-ci-check only gets a warning. Needs gh.',
+	)
+	.action(async (tag: string, opts: { notes?: string; ci?: boolean }) => {
+		await reportErrors(async () => {
+			const ci = opts.ci ? await checkReleaseCi(new Shell(process.cwd()), tag) : undefined;
+			releaseCheck(process.cwd(), tag, { notesFile: opts.notes, ciSkippedOn: ci?.skipped ? ci.commit : undefined });
+		});
 	});
 
 /**

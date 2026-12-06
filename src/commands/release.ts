@@ -12,6 +12,7 @@ import {
 } from '../lib/github.js';
 import { info, markdown, panic, success, warn } from '../core/log.js';
 import { formatDuration, waitForNpmRelease } from '../lib/npm-registry.js';
+import { CI_SKIPPED_MARKER } from '../lib/release-ci.js';
 import {
 	isPrerelease,
 	publishOrder,
@@ -313,7 +314,7 @@ export async function startRelease(directory: string, options: StartReleaseOptio
 			await git('add', '--', ...files);
 			await git('commit', '--quiet', '-m', `release: ${tag}`);
 			committed = true;
-			await git('tag', '--annotate', tag, '-m', `Release ${tag}`);
+			await git('tag', '--annotate', tag, ...tagMessage(tag));
 			tagged = true;
 			await git('push', '--atomic', '--no-verify', 'origin', branch, tag);
 		} catch (error) {
@@ -328,6 +329,15 @@ export async function startRelease(directory: string, options: StartReleaseOptio
 			panic(`${getErrorMessage(error)}\nThe release commit and its tag were undone, nothing was released.`);
 		}
 		return git('rev-parse', 'HEAD');
+	}
+
+	/**
+	 * The `-m` arguments of an annotated release tag. With --skip-ci-check the message carries
+	 * {@link CI_SKIPPED_MARKER}, so that the release workflow lets the tag through without
+	 * passing CI, but says so.
+	 */
+	function tagMessage(tag: string): string[] {
+		return ['-m', `Release ${tag}`, ...(skipCiCheck ? ['-m', CI_SKIPPED_MARKER] : [])];
 	}
 
 	/**
@@ -472,7 +482,7 @@ export async function startRelease(directory: string, options: StartReleaseOptio
 		if (!(await confirm(`Tag HEAD as ${currentTag} and release it?`))) panic('aborted');
 
 		await pushAndAwaitCi(sha);
-		await git('tag', '--annotate', '--force', currentTag, '-m', `Release ${currentTag}`);
+		await git('tag', '--annotate', '--force', currentTag, ...tagMessage(currentTag));
 		// a tag pushed again to the commit it already points to starts no workflow, so it is
 		// deleted on origin first; that fails if origin does not have it
 		await shell.exec('git', ['push', '--no-verify', 'origin', `:refs/tags/${currentTag}`], false, true);
