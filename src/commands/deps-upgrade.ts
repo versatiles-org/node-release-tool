@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import ncu from 'npm-check-updates';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { satisfies, validRange } from 'semver';
+import { gtr, maxSatisfying, satisfies, validRange } from 'semver';
 import { formatError, validationError } from '../core/errors.js';
 import { check, info, panic, warn } from '../core/log.js';
 import { Shell } from '../core/shell.js';
@@ -80,6 +80,18 @@ interface VulnerabilityCounts {
 	total: number;
 }
 
+/**
+ * A dependency with a newer version than its declared range allows.
+ */
+interface NewerVersion {
+	name: string;
+	/** The range declared in package.json. */
+	declared: string;
+	version: string;
+	/** Whether an ignore rule with a range applies, which keeps the package in its declared range. */
+	limited: boolean;
+}
+
 /** Severities of vulnerabilities, from the most to the least severe. */
 const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info'] as const;
 
@@ -110,14 +122,16 @@ const SIBLING_BACKUP = 'node_modules.vrt-backup';
  *    {@link UpgradeOptions.target}), skipping the ignored ones (see {@link parseIgnoreRules}) and,
  *    if {@link UpgradeOptions.peer} is set, capping the rest at the versions the declared peer
  *    dependencies still accept.
- * 3. Moves the installed modules, including those of workspace packages, into a temporary
+ * 3. Unless upgrading to the latest versions, looks for newer versions outside of the declared
+ *    ranges, which are reported at the end.
+ * 4. Moves the installed modules, including those of workspace packages, into a temporary
  *    directory.
- * 4. Rebuilds the lock file from scratch. With the installed modules out of the way npm cannot
+ * 5. Rebuilds the lock file from scratch. With the installed modules out of the way npm cannot
  *    reuse them, so indirect dependencies are brought up to date as well, every package is
  *    recorded with its `resolved` and `integrity` fields, and a conflict fails right here.
- * 5. Fixes known vulnerabilities in the lock file unless {@link UpgradeOptions.audit} is disabled.
- * 6. Installs the new modules.
- * 7. Discards the moved modules and logs that all dependencies are up to date, or which
+ * 6. Fixes known vulnerabilities in the lock file unless {@link UpgradeOptions.audit} is disabled.
+ * 7. Installs the new modules.
+ * 8. Discards the moved modules and logs that all dependencies are up to date, or which
  *    vulnerabilities remain.
  *
  * If any step fails, or the process is interrupted, `package.json` and `package-lock.json` are
@@ -312,7 +326,7 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 	process.on('SIGTERM', onSignal);
 
 	try {
-		// This has to be the first step: the tool usually runs from the very modules that are moved
+		// Everything that uses ncu has to come first: the tool usually runs from the very modules that are moved
 		// away next, and ncu still loads parts of itself while it runs. Everything after it only
 		// uses code that is already loaded.
 		await step('Upgrade all dependencies', async () => {
@@ -337,6 +351,14 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 					: {}),
 			});
 		});
+
+		// Only informs, so a failed lookup is no reason to roll back.
+		const newer =
+			target === 'semver'
+				? await step('Look for newer versions outside of the declared ranges', () =>
+						findNewerVersions(shell, directory, peer, rules).catch((error: unknown) => formatError(error)),
+					)
+				: [];
 
 		// As long as the installed modules are in place, npm builds the new lock file on top of
 		// them: indirect dependencies keep their installed versions, their "resolved" and
@@ -370,6 +392,12 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 				: 'All dependencies are up to date',
 		);
 
+		if (typeof newer === 'string') {
+			warn(`Could not look for newer versions outside of the declared ranges: ${newer}`);
+		} else if (newer.length > 0) {
+			warn(formatNewerVersions(newer));
+		}
+
 		if (vulnerabilities === null) {
 			warn('Could not check for known vulnerabilities, please run "npm audit" manually');
 		} else if (vulnerabilities && vulnerabilities.total > 0) {
@@ -382,6 +410,107 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 		process.off('SIGINT', onSignal);
 		process.off('SIGTERM', onSignal);
 	}
+}
+
+/**
+ * Finds the dependencies with a newer version than their declared range allows, so that major
+ * releases do not go unnoticed. Versions that are blocked by an ignore rule are left out, and, if
+ * `peer` is set, those that the peer dependencies of other packages do not accept.
+ *
+ * @param shell - A shell in the project directory.
+ * @param directory - The project directory.
+ * @param peer - Whether to respect peer dependency ranges.
+ * @param rules - The ignore rules.
+ * @returns The newer versions, sorted by package name.
+ */
+async function findNewerVersions(
+	shell: Shell,
+	directory: string,
+	peer: boolean,
+	rules: IgnoreRules,
+): Promise<NewerVersion[]> {
+	const packageFile = join(directory, 'package.json');
+	const { dependencies, devDependencies, optionalDependencies } = JSON.parse(
+		readFileSync(packageFile, 'utf8'),
+	) as Record<string, Record<string, string> | undefined>;
+	const declared = { ...devDependencies, ...optionalDependencies, ...dependencies };
+
+	// With `peer`, ncu calls the filter repeatedly until the versions fit together, so the last
+	// call for a package has the version that counts.
+	const latest = new Map<string, string>();
+	const upgrades = await ncu({
+		cwd: directory,
+		packageFile,
+		peer,
+		target: 'latest',
+		...(rules.size > 0 ? { reject: Array.from(rules.keys()) } : {}),
+		filterResults: (name, { upgradedVersion }) => {
+			// an alias is reported as "npm:package@1.2.3"
+			latest.set(name, parseDeclaration(name, upgradedVersion).range);
+			return true;
+		},
+	});
+	for (const name of latest.keys()) if (!(name in (upgrades ?? {}))) latest.delete(name);
+
+	// The latest version may be blocked by the rule while an older one is not, so the highest
+	// version that the rule allows is looked up instead.
+	await Promise.all(
+		Array.from(rules).map(async ([name, rule]) => {
+			if (rule === true || !(name in declared)) return;
+			const { name: realName } = parseDeclaration(name, declared[name]);
+			const { stdout } = await shell.exec('npm', ['view', `${realName}@${rule}`, 'version', '--json']);
+			if (stdout.trim() === '') return;
+			// npm prints a single version as a string and several as a list
+			const version = maxSatisfying([JSON.parse(stdout) as string | string[]].flat(), rule);
+			if (version !== null) latest.set(name, version);
+		}),
+	);
+
+	return Array.from(latest)
+		.map(([name, version]) => ({
+			name,
+			declared: parseDeclaration(name, declared[name] ?? '').range,
+			version,
+			limited: rules.has(name),
+		}))
+		.filter(({ declared, version }) => validRange(declared) !== null && gtr(version, declared))
+		.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Splits a declared version into package name and range, which differ from the key and the value
+ * in package.json for an alias like `"npm:package@^1.0.0"`.
+ */
+function parseDeclaration(name: string, declaration: string): { name: string; range: string } {
+	const alias = /^npm:(@?[^@]+)@(.+)$/.exec(declaration);
+	return alias ? { name: alias[1], range: alias[2] } : { name, range: declaration };
+}
+
+/**
+ * Formats the message that lists newer versions outside of the declared ranges.
+ */
+function formatNewerVersions(newer: NewerVersion[]): string {
+	const nameWidth = Math.max(...newer.map(({ name }) => name.length));
+	const declaredWidth = Math.max(...newer.map(({ declared }) => declared.length));
+	const list = (limited: boolean): string[] =>
+		newer
+			.filter((entry) => entry.limited === limited)
+			.map(
+				({ name, declared, version }) =>
+					`    ${name.padEnd(nameWidth)}  ${declared.padEnd(declaredWidth)} → ${version}`,
+			);
+
+	const lines = ['Newer versions are available outside of the declared ranges:'];
+	const upgradable = list(false);
+	if (upgradable.length > 0) {
+		lines.push(...upgradable, '  run "vrt deps-upgrade --target latest" to upgrade to them');
+	}
+	// packages with a ranged ignore rule stay in their declared range with every target
+	const limited = list(true);
+	if (limited.length > 0) {
+		lines.push(...limited, '  raise the range in package.json to upgrade to them, because an ignore rule applies');
+	}
+	return lines.join('\n');
 }
 
 /**

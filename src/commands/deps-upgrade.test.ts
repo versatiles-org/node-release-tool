@@ -32,6 +32,12 @@ const mockedShellInstance = {
 		stderr: '',
 	})),
 	stdout: vi.fn(async (_command: string) => ''),
+	exec: vi.fn(async (_command: string, _args: string[]) => ({
+		code: 0 as number | null,
+		signal: null,
+		stdout: '',
+		stderr: '',
+	})),
 	kill: vi.fn((_signal?: NodeJS.Signals) => 0),
 };
 vi.mock('../core/shell.js', () => ({
@@ -92,9 +98,9 @@ function failCommand(command: string): void {
 	});
 }
 
-/** Returns the options of the last ncu call. */
+/** Returns the options of the ncu call that upgrades, which is the first one. */
 function ncuOptions(): Record<string, unknown> {
-	return vi.mocked(ncu).mock.calls.at(-1)?.[0] as Record<string, unknown>;
+	return vi.mocked(ncu).mock.calls[0]?.[0] as Record<string, unknown>;
 }
 
 const PACKAGE_CONTENT = '{"name":"demo","dependencies":{"is-odd":"^2.0.0"}}';
@@ -156,6 +162,7 @@ describe('upgradeDependencies', () => {
 		// Verify check was called for each step
 		expect(vi.mocked(check).mock.calls.map((c) => c[0])).toStrictEqual([
 			'Upgrade all dependencies',
+			'Look for newer versions outside of the declared ranges',
 			'Set the installed dependencies aside',
 			'Resolve the new dependencies',
 			'Fix known vulnerabilities',
@@ -234,7 +241,8 @@ describe('upgradeDependencies', () => {
 	it('should back up package.json and package-lock.json before upgrading', async () => {
 		await upgradeDependencies('/test/directory');
 
-		expect(vi.mocked(readFileSync).mock.calls).toStrictEqual([
+		// anything read later is not part of the backup
+		expect(vi.mocked(readFileSync).mock.calls.slice(0, 2)).toStrictEqual([
 			[PACKAGE_JSON, 'utf8'],
 			[LOCK_FILE, 'utf8'],
 		]);
@@ -635,6 +643,134 @@ describe('upgradeDependencies', () => {
 			expect(target('is-odd')).toBe('semver');
 			expect(target('is-even')).toBe('semver');
 			expect(filterResults('is-odd', { upgradedVersion: '2.0.0' })).toBe(false);
+		});
+	});
+
+	describe('newer versions outside of the declared ranges', () => {
+		/** Lets ncu find the given versions when it looks for the latest ones. */
+		function mockLatest(...found: [name: string, version: string][]): void {
+			vi.mocked(ncu).mockImplementation(async (options) => {
+				if (options?.upgrade) return {};
+				for (const [name, upgradedVersion] of found) {
+					options?.filterResults?.(name, {
+						currentVersion: '',
+						currentVersionSemver: [],
+						upgradedVersion,
+						upgradedVersionSemver: { semver: upgradedVersion } as never,
+					});
+				}
+				return Object.fromEntries(found);
+			});
+		}
+
+		/** Lets `npm view` print the given output. */
+		function mockView(stdout: string): void {
+			vi.mocked(mockedShellInstance.exec).mockImplementation(async () => ({
+				code: 0,
+				signal: null,
+				stdout,
+				stderr: '',
+			}));
+		}
+
+		afterEach(() => {
+			vi.mocked(ncu).mockReset();
+			mockView('');
+		});
+
+		it('should list them at the end', async () => {
+			mockPackageContent(
+				JSON.stringify({
+					dependencies: {
+						major: '^1.0.0',
+						pinned: '2.0.0',
+						current: '^3.0.0',
+						open: '>=1.0.0',
+						git: 'github:a/b',
+					},
+					devDependencies: { zero: '^0.28.0', alias: 'npm:real@4.0.0' },
+				}),
+			);
+			mockLatest(
+				['zero', '0.29.0'],
+				['major', '2.0.0'],
+				// with peer ranges ncu reports a package repeatedly, the last version counts
+				['pinned', '3.0.0'],
+				['pinned', '2.1.0'],
+				['current', '3.5.0'],
+				['open', '9.0.0'],
+				['git', '9.0.0'],
+				['alias', 'npm:real@6.0.1'],
+			);
+
+			await upgradeDependencies('/test/directory', { peer: true });
+
+			expect(vi.mocked(ncu).mock.calls[1][0]).toMatchObject({ target: 'latest', peer: true });
+			expect(vi.mocked(ncu).mock.calls[1][0]).not.toHaveProperty('upgrade');
+			expect(vi.mocked(warn).mock.calls).toStrictEqual([
+				[
+					[
+						'Newer versions are available outside of the declared ranges:',
+						'    alias   4.0.0   → 6.0.1',
+						'    major   ^1.0.0  → 2.0.0',
+						'    pinned  2.0.0   → 2.1.0',
+						'    zero    ^0.28.0 → 0.29.0',
+						'  run "vrt deps-upgrade --target latest" to upgrade to them',
+					].join('\n'),
+				],
+			]);
+		});
+
+		it('should only list versions that the ignore rules allow', async () => {
+			mockPackageContent(
+				'{"dependencies":{"typescript":"~6.0.3","is-odd":"^1.0.0"},"vrt":{"depsUpgrade":{"ignore":["typescript@<7.0.0","is-odd"]}}}',
+			);
+			mockView('["6.0.3","6.1.0","6.2.0"]');
+
+			await upgradeDependencies('/test/directory', { peer: true });
+
+			expect(vi.mocked(ncu).mock.calls[1][0]).toMatchObject({ reject: ['typescript', 'is-odd'] });
+			expect(vi.mocked(mockedShellInstance.exec).mock.calls).toStrictEqual([
+				['npm', ['view', 'typescript@<7.0.0', 'version', '--json']],
+			]);
+			expect(vi.mocked(warn).mock.calls).toStrictEqual([
+				[
+					[
+						'Newer versions are available outside of the declared ranges:',
+						'    typescript  ~6.0.3 → 6.2.0',
+						'  raise the range in package.json to upgrade to them, because an ignore rule applies',
+					].join('\n'),
+				],
+			]);
+		});
+
+		it('should say nothing if an ignore rule allows no newer version', async () => {
+			mockPackageContent('{"dependencies":{"is-odd":"^1.0.0"}}');
+			mockView('"1.0.0"');
+
+			await upgradeDependencies('/test/directory', { peer: true, ignore: ['is-odd@<2.0.0'] });
+
+			expect(vi.mocked(warn)).not.toHaveBeenCalled();
+		});
+
+		it('should only warn if the lookup fails', async () => {
+			vi.mocked(ncu).mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('registry is down'));
+
+			await upgradeDependencies('/test/directory', { peer: true });
+
+			expect(vi.mocked(warn).mock.calls).toStrictEqual([
+				[expect.stringContaining('Could not look for newer versions outside of the declared ranges: ')],
+			]);
+			expect(vi.mocked(warn).mock.calls[0][0]).toContain('registry is down');
+			expect(vi.mocked(writeFileSync)).not.toHaveBeenCalled();
+			expect(vi.mocked(mockedShellInstance.stdout)).toHaveBeenCalledWith(INSTALL);
+		});
+
+		it('should not look for them with "latest"', async () => {
+			await upgradeDependencies('/test/directory', { peer: true, target: 'latest' });
+
+			expect(vi.mocked(ncu)).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(warn)).not.toHaveBeenCalled();
 		});
 	});
 
