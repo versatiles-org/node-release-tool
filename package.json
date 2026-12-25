@@ -71,7 +71,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@inquirer/select": "^7.0.2",
+    "@inquirer/select": "^7.1.0",
     "commander": "^15.1.0",
     "dependency-cruiser": "^18.9.1",
     "elkjs": "^0.12.2",
