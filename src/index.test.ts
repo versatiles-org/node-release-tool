@@ -18,6 +18,7 @@ vi.mock('./commands/deps-graph.js', () => ({
 const { generateDependencyGraph } = await import('./commands/deps-graph.js');
 
 vi.mock('./commands/deps-upgrade.js', () => ({
+	UPGRADE_TARGETS: ['semver', 'latest'],
 	upgradeDependencies: vi.fn().mockResolvedValue(undefined),
 }));
 const { upgradeDependencies } = await import('./commands/deps-upgrade.js');
@@ -193,7 +194,12 @@ describe('release-tool CLI', () => {
 		it('should call upgradeDependencies with current working directory', async () => {
 			await run('deps-upgrade');
 
-			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), { ignore: [], peer: true, audit: true });
+			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), {
+				ignore: [],
+				peer: true,
+				audit: true,
+				target: 'semver',
+			});
 		});
 
 		it('should collect repeated --ignore options', async () => {
@@ -203,19 +209,41 @@ describe('release-tool CLI', () => {
 				ignore: ['path-to-regexp@<7.0.0', 'typescript'],
 				peer: true,
 				audit: true,
+				target: 'semver',
 			});
 		});
 
 		it('should disable the peer check with --no-peer', async () => {
 			await run('deps-upgrade', '--no-peer');
 
-			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), { ignore: [], peer: false, audit: true });
+			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), {
+				ignore: [],
+				peer: false,
+				audit: true,
+				target: 'semver',
+			});
 		});
 
 		it('should disable the vulnerability fix with --no-audit', async () => {
 			await run('deps-upgrade', '--no-audit');
 
-			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), { ignore: [], peer: true, audit: false });
+			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), {
+				ignore: [],
+				peer: true,
+				audit: false,
+				target: 'semver',
+			});
+		});
+
+		it('should pass the --target option', async () => {
+			await run('deps-upgrade', '--target', 'latest');
+
+			expect(upgradeDependencies).toHaveBeenCalledWith(process.cwd(), {
+				ignore: [],
+				peer: true,
+				audit: true,
+				target: 'latest',
+			});
 		});
 	});
 

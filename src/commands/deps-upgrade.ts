@@ -16,6 +16,12 @@ import { readWorkspaceDirectories } from '../lib/workspaces.js';
 export type IgnoreRules = Map<string, true | string>;
 
 /**
+ * How far dependencies are upgraded, see {@link UpgradeOptions.target}.
+ */
+export const UPGRADE_TARGETS = ['semver', 'latest'] as const;
+export type UpgradeTarget = (typeof UPGRADE_TARGETS)[number];
+
+/**
  * Options for {@link upgradeDependencies}.
  */
 export interface UpgradeOptions {
@@ -26,10 +32,18 @@ export interface UpgradeOptions {
 	ignore?: string[];
 
 	/**
+	 * How far dependencies are upgraded (default: `"semver"`):
+	 * - `"semver"`: to the highest version the range declared in package.json allows, so `^1.2.0`
+	 *   gets minor releases and patches, `~1.2.0` only patches, and `1.2.0` stays as it is.
+	 * - `"latest"`: to the latest version, even if the declared range does not allow it.
+	 */
+	target?: UpgradeTarget;
+
+	/**
 	 * Whether upgrades must stay within the peer dependency ranges declared by the other
 	 * dependencies (default: `false`).
 	 *
-	 * Without this, a package is always bumped to its latest release, even when another
+	 * Without this, a package is bumped as far as {@link target} allows, even when another
 	 * dependency does not accept that version yet. Upgrading `typescript` to a major that
 	 * `typedoc` does not list as a peer, for example, makes the following `npm install`
 	 * fail with `ERESOLVE` and rolls the whole upgrade back. With it, such a package is
@@ -86,13 +100,14 @@ const REMOVE_TREE = { recursive: true, force: true, maxRetries: 10, retryDelay: 
 const SIBLING_BACKUP = 'node_modules.vrt-backup';
 
 /**
- * Upgrades the dependencies in a package.json file to their latest versions and installs them
+ * Upgrades the dependencies in a package.json file within their declared ranges and installs them
  * in the specified directory.
  *
  * This function performs the following steps:
  * 1. Backs up `package.json` and `package-lock.json` so a failed upgrade can be rolled back.
- * 2. Reads the project's package.json file and updates any existing dependencies to their latest
- *    versions, skipping the dependencies that are ignored (see {@link parseIgnoreRules}) and,
+ * 2. Reads the project's package.json file and updates any existing dependencies to the highest
+ *    versions their declared ranges allow, or to their latest versions (see
+ *    {@link UpgradeOptions.target}), skipping the ignored ones (see {@link parseIgnoreRules}) and,
  *    if {@link UpgradeOptions.peer} is set, capping the rest at the versions the declared peer
  *    dependencies still accept.
  * 3. Moves the installed modules, including those of workspace packages, into a temporary
@@ -141,6 +156,8 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 	// on by default; as a library option it stays opt-in.
 	const peer = options.peer ?? false;
 	if (!peer) warn('Ignoring peer dependency ranges, the upgraded dependencies may fail to install');
+
+	const target = options.target ?? 'semver';
 
 	// Packages that must not be touched at all.
 	const rejected = Array.from(rules)
@@ -305,12 +322,13 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 				packageFile: packageFilename,
 				upgrade: true,
 				peer,
+				target,
 				...(rejected.length > 0 ? { reject: rejected } : {}),
 				...(limited.size > 0
 					? {
 							// limited packages stay inside the range declared in package.json, so that
 							// patches keep coming in instead of being blocked by a rejected major version
-							target: (name: string): 'latest' | 'semver' => (limited.has(name) ? 'semver' : 'latest'),
+							target: (name: string): UpgradeTarget => (limited.has(name) ? 'semver' : target),
 							filterResults: (name: string, { upgradedVersion }: { upgradedVersion: string }): boolean => {
 								const range = limited.get(name);
 								return range === undefined || satisfies(upgradedVersion, range);
@@ -346,7 +364,11 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 		discard(rescueDirectory);
 
 		// Final log message
-		info('All dependencies are up to date');
+		info(
+			target === 'semver'
+				? 'All dependencies are up to date within their declared ranges'
+				: 'All dependencies are up to date',
+		);
 
 		if (vulnerabilities === null) {
 			warn('Could not check for known vulnerabilities, please run "npm audit" manually');

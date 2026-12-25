@@ -54,6 +54,7 @@ const { parseIgnoreRules, upgradeDependencies } = await import('./deps-upgrade.j
 const PACKAGE_JSON = '/test/directory/package.json';
 const LOCK_FILE = '/test/directory/package-lock.json';
 const MODULES = '/test/directory/node_modules';
+const UP_TO_DATE = 'All dependencies are up to date within their declared ranges';
 const RESCUE_DIR = '/tmp/vrt-deps-upgrade-test';
 const RESCUED_MODULES = '/tmp/vrt-deps-upgrade-test/0';
 const SIBLING_BACKUP = '/test/directory/node_modules.vrt-backup';
@@ -149,6 +150,7 @@ describe('upgradeDependencies', () => {
 			packageFile: PACKAGE_JSON,
 			upgrade: true,
 			peer: false,
+			target: 'semver',
 		});
 
 		// Verify check was called for each step
@@ -181,7 +183,7 @@ describe('upgradeDependencies', () => {
 		expect(vi.mocked(writeFileSync)).not.toHaveBeenCalled();
 
 		// Verify info was called at the end
-		expect(vi.mocked(info)).toHaveBeenCalledWith('All dependencies are up to date');
+		expect(vi.mocked(info)).toHaveBeenCalledWith(UP_TO_DATE);
 	});
 
 	it('should resolve the new dependencies without the installed modules', async () => {
@@ -226,7 +228,7 @@ describe('upgradeDependencies', () => {
 		expect(vi.mocked(warn)).toHaveBeenCalledWith(
 			expect.stringContaining(`Could not remove the temporary directory ${RESCUE_DIR}`),
 		);
-		expect(vi.mocked(info)).toHaveBeenCalledWith('All dependencies are up to date');
+		expect(vi.mocked(info)).toHaveBeenCalledWith(UP_TO_DATE);
 	});
 
 	it('should back up package.json and package-lock.json before upgrading', async () => {
@@ -285,7 +287,7 @@ describe('upgradeDependencies', () => {
 			expect(vi.mocked(rmSync)).toHaveBeenCalledWith(MODULES, REMOVE_TREE);
 			expect(vi.mocked(info)).toHaveBeenCalledWith('Restored package.json and package-lock.json');
 			expect(vi.mocked(info)).toHaveBeenCalledWith('Restored the previously installed dependencies');
-			expect(vi.mocked(info)).not.toHaveBeenCalledWith('All dependencies are up to date');
+			expect(vi.mocked(info)).not.toHaveBeenCalledWith(UP_TO_DATE);
 		},
 	);
 
@@ -607,6 +609,35 @@ describe('upgradeDependencies', () => {
 		});
 	});
 
+	describe('target', () => {
+		it('should upgrade to the latest versions with "latest"', async () => {
+			await upgradeDependencies('/test/directory', { target: 'latest' });
+
+			expect(ncuOptions().target).toBe('latest');
+			expect(vi.mocked(info)).toHaveBeenCalledWith('All dependencies are up to date');
+		});
+
+		it('should stay within the declared ranges by default', async () => {
+			await upgradeDependencies('/test/directory');
+
+			expect(ncuOptions().target).toBe('semver');
+			expect(vi.mocked(info)).toHaveBeenCalledWith(UP_TO_DATE);
+		});
+
+		it('should still apply ignore rules with "semver"', async () => {
+			await upgradeDependencies('/test/directory', { target: 'semver', ignore: ['typescript', 'is-odd@<2.0.0'] });
+
+			const { target, filterResults } = ncuOptions() as {
+				target: (name: string) => string;
+				filterResults: (name: string, meta: { upgradedVersion: string }) => boolean;
+			};
+			expect(ncuOptions().reject).toStrictEqual(['typescript']);
+			expect(target('is-odd')).toBe('semver');
+			expect(target('is-even')).toBe('semver');
+			expect(filterResults('is-odd', { upgradedVersion: '2.0.0' })).toBe(false);
+		});
+	});
+
 	describe('ignored dependencies', () => {
 		it('should reject ignored packages without a range', async () => {
 			mockPackageContent('{"vrt":{"depsUpgrade":{"ignore":["path-to-regexp","typescript"]}}}');
@@ -614,7 +645,7 @@ describe('upgradeDependencies', () => {
 			await upgradeDependencies('/test/directory');
 
 			expect(ncuOptions().reject).toStrictEqual(['path-to-regexp', 'typescript']);
-			expect(ncuOptions().target).toBeUndefined();
+			expect(ncuOptions().target).toBe('semver');
 			expect(ncuOptions().filterResults).toBeUndefined();
 			expect(vi.mocked(info)).toHaveBeenCalledWith('Ignoring dependency "path-to-regexp"');
 		});
@@ -622,7 +653,7 @@ describe('upgradeDependencies', () => {
 		it('should limit packages with a range to their declared semver range', async () => {
 			mockPackageContent('{"vrt":{"depsUpgrade":{"ignore":{"path-to-regexp":"<7.0.0"}}}}');
 
-			await upgradeDependencies('/test/directory');
+			await upgradeDependencies('/test/directory', { target: 'latest' });
 
 			const { target, filterResults } = ncuOptions() as {
 				target: (name: string) => string;
@@ -644,7 +675,7 @@ describe('upgradeDependencies', () => {
 		it('should combine rules from package.json and the ignore option', async () => {
 			mockPackageContent('{"vrt":{"depsUpgrade":{"ignore":["path-to-regexp"]}}}');
 
-			await upgradeDependencies('/test/directory', { ignore: ['typescript@<7.0.0'] });
+			await upgradeDependencies('/test/directory', { target: 'latest', ignore: ['typescript@<7.0.0'] });
 
 			expect(ncuOptions().reject).toStrictEqual(['path-to-regexp']);
 			expect((ncuOptions().target as (name: string) => string)('typescript')).toBe('semver');
@@ -656,7 +687,7 @@ describe('upgradeDependencies', () => {
 			await upgradeDependencies('/test/directory', { ignore: ['path-to-regexp'] });
 
 			expect(ncuOptions().reject).toStrictEqual(['path-to-regexp']);
-			expect(ncuOptions().target).toBeUndefined();
+			expect(ncuOptions().target).toBe('semver');
 		});
 
 		it('should report a misconfiguration before changing anything', async () => {
@@ -679,6 +710,7 @@ describe('upgradeDependencies', () => {
 				packageFile: PACKAGE_JSON,
 				upgrade: true,
 				peer: false,
+				target: 'semver',
 			});
 		});
 	});

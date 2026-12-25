@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 import { styleText } from 'util';
 import { injectMarkdown, updateTOC } from './commands/markdown.js';
-import { Command, InvalidArgumentError } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 import { cwd } from 'process';
 import { generateCommandDocumentation } from './commands/doc-command.js';
 import { release } from './commands/release-npm.js';
@@ -15,7 +15,7 @@ import { Shell } from './core/shell.js';
 import { releasePack } from './commands/release-pack.js';
 import { releasePublish } from './commands/release-publish.js';
 import { formatError } from './core/errors.js';
-import { upgradeDependencies } from './commands/deps-upgrade.js';
+import { UPGRADE_TARGETS, upgradeDependencies, type UpgradeTarget } from './commands/deps-upgrade.js';
 import { generateDependencyGraph } from './commands/deps-graph.js';
 import { check } from './commands/check.js';
 import { generateTypescriptDocs } from './commands/doc-typescript.js';
@@ -146,11 +146,14 @@ program
 
 /**
  * Command: deps-upgrade
- * Upgrades project dependencies in package.json to their latest versions and reinstalls them.
+ * Upgrades project dependencies in package.json within their declared ranges, or to their latest
+ * versions, and reinstalls them.
  */
 program
 	.command('deps-upgrade')
-	.description('Upgrade all dependencies in the current project to their latest versions.')
+	.description(
+		'Upgrade all dependencies in the current project within their declared version ranges, or to their latest versions.',
+	)
 	.option(
 		'--ignore <package[@range]>',
 		'Do not upgrade this dependency, optionally only up to a semver range, e.g. "path-to-regexp@<7.0.0" (repeatable).',
@@ -158,12 +161,22 @@ program
 		[] as string[],
 	)
 	.option('--no-audit', 'Do not fix known vulnerabilities with "npm audit fix".')
-	.option(
-		'--no-peer',
-		'Upgrade to the latest version even when a peer dependency of another package does not allow it.',
+	.option('--no-peer', 'Upgrade even when a peer dependency of another package does not allow it.')
+	.addOption(
+		new Option(
+			'--target <target>',
+			'How far to upgrade: "semver" stays within the declared ranges ("^1.2.0" gets minor releases and patches, "~1.2.0" only patches), "latest" ignores them and includes major releases.',
+		)
+			.choices(UPGRADE_TARGETS)
+			.default('semver'),
 	)
-	.action((opts: { ignore: string[]; peer: boolean; audit: boolean }) => {
-		void upgradeDependencies(process.cwd(), { ignore: opts.ignore, peer: opts.peer, audit: opts.audit });
+	.action((opts: { ignore: string[]; peer: boolean; audit: boolean; target: UpgradeTarget }) => {
+		void upgradeDependencies(process.cwd(), {
+			ignore: opts.ignore,
+			peer: opts.peer,
+			audit: opts.audit,
+			target: opts.target,
+		});
 	});
 
 /**

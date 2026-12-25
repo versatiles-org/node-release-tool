@@ -45,7 +45,13 @@ You need to configure the scripts in the package.json:
 
 # Holding back dependencies
 
-By default `deps-upgrade` upgrades every dependency to its latest version. Dependencies that must not follow can be declared in the `vrt.depsUpgrade.ignore` field of your package.json:
+By default `deps-upgrade` stays within the ranges declared in your package.json: `"^1.2.0"` gets minor releases and patches, `"~1.2.0"` only patches, and a pinned `"1.2.0"` stays as it is. To upgrade every dependency to its latest version, including major releases, use:
+
+```bash
+vrt deps-upgrade --target latest
+```
+
+Individual dependencies that must not follow can be declared in the `vrt.depsUpgrade.ignore` field of your package.json:
 
 ```JSON
 {
@@ -316,7 +322,7 @@ Commands:
   bundle-treemap [options] <bundle>         Measure a bundle's composition with its source map and render it as treemap.
   check                                     Check repo for required scripts and other stuff.
   deps-graph [options]                      Analyze project files and output a dependency graph as Mermaid markup.
-  deps-upgrade [options]                    Upgrade all dependencies in the current project to their latest versions.
+  deps-upgrade [options]                    Upgrade all dependencies in the current project within their declared version ranges, or to their latest versions.
   doc-command <command>                     Generate Markdown documentation for a specified command and output the result.
   doc-insert <readme> [heading] [foldable]  Insert Markdown from stdin into a specified section of a Markdown file.
   doc-toc <readme> [heading]                Generate a Table of Contents (TOC) in a Markdown file.
@@ -418,7 +424,8 @@ CLI options are added to the values from vrt.config.json.
 $ vrt deps-upgrade
 Usage: vrt deps-upgrade [options]
 
-Upgrade all dependencies in the current project to their latest versions.
+Upgrade all dependencies in the current project within their declared version
+ranges, or to their latest versions.
 
 Options:
   -h, --help                  display help for command
@@ -427,8 +434,13 @@ Options:
                               (repeatable). (default: [])
   --no-audit                  Do not fix known vulnerabilities with "npm audit
                               fix".
-  --no-peer                   Upgrade to the latest version even when a peer
-                              dependency of another package does not allow it.
+  --no-peer                   Upgrade even when a peer dependency of another
+                              package does not allow it.
+  --target <target>           How far to upgrade: "semver" stays within the
+                              declared ranges ("^1.2.0" gets minor releases and
+                              patches, "~1.2.0" only patches), "latest" ignores
+                              them and includes major releases. (choices:
+                              "semver", "latest", default: "semver")
 ```
 
 ## Subcommand: `vrt doc-command`
