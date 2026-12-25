@@ -51,6 +51,10 @@ By default `deps-upgrade` stays within the ranges declared in your package.json:
 vrt deps-upgrade --target latest
 ```
 
+A routine upgrade ends with a list of the newer versions that the declared ranges don't allow, so major releases don't go unnoticed. It leaves out versions that are blocked by an ignore rule (see below) or by the peer dependencies of another package.
+
+Version 2 always upgraded to the latest versions, see the [migration guide](MIGRATION.md) for how to specify versions now.
+
 Individual dependencies that must not follow can be declared in the `vrt.depsUpgrade.ignore` field of your package.json:
 
 ```JSON
