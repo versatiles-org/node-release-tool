@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-25
+
+### Breaking Changes
+
+- stay within the declared version ranges by default, add --target latest for major upgrades ([ab8616f](https://github.com/versatiles-org/node-release-tool/commit/ab8616f1599ebc403ea7eb577ef7b4f3e975d171))
+
+### Features
+
+- **deps-upgrade:** list newer versions outside of the declared ranges ([2110962](https://github.com/versatiles-org/node-release-tool/commit/2110962c7fdc9da0694c52c5d302d3dde80562aa))
+
+### Documentation
+
+- add CLAUDE.md for dependency management guidelines ([6b3627c](https://github.com/versatiles-org/node-release-tool/commit/6b3627c8b9e9762de083ea3c4552610228491281))
+- add migration guide for the new deps-upgrade default ([4f49f49](https://github.com/versatiles-org/node-release-tool/commit/4f49f49814f1287371a68d71f2b972348e1a9e9f))
+
+### Chores
+
+- update dependencies in package.json ([1526712](https://github.com/versatiles-org/node-release-tool/commit/152671217b91151315352dc9cb7e3af50b00ce95))
+- update @inquirer/select to version 7.1.0 ([59b1099](https://github.com/versatiles-org/node-release-tool/commit/59b10994d3437e6df83588911fe79ad23a442f8c))
+
 ## [2.24.0] - 2026-12-06
 
 ### Features
