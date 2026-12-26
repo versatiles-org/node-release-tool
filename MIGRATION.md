@@ -1,5 +1,15 @@
 # Migration guide
 
+## From version 3.0.0 to 3.0.1
+
+`vrt` is now a bundle, so installing it adds 1 other package instead of about 150. If you use `vrt doc-typescript`, you have to install TypeDoc yourself:
+
+```bash
+npm i -D typedoc
+```
+
+The plugins for its formats are part of `vrt`. If TypeDoc is missing, the command tells you what to install.
+
 ## From version 2 to 3
 
 `vrt deps-upgrade` now respects the version ranges in your package.json. Before, it upgraded every dependency to its latest version, whatever range was declared.

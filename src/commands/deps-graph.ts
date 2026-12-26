@@ -1,7 +1,7 @@
 import type { ICruiseResult, IModule } from 'dependency-cruiser';
 import type ExtractTSConfigFunction from 'dependency-cruiser/config-utl/extract-ts-config';
 import { existsSync, readFileSync } from 'node:fs';
-import Module from 'node:module';
+import Module, { createRequire } from 'node:module';
 import { delimiter, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import picomatch from 'picomatch';
@@ -554,8 +554,25 @@ async function loadDependencyCruiser(
 			});
 		}
 	}
+	if (existsSync(resolve(directory, 'tsconfig.json')) && !isInstalled('typescript', directory)) {
+		warn('TypeScript is not installed in the project, so its files may be missing in the graph');
+	}
 	const { default: extractTSConfig } = await import('dependency-cruiser/config-utl/extract-ts-config');
 	return { ...(await import('dependency-cruiser')), extractTSConfig };
+}
+
+/**
+ * Returns whether a package can be loaded from the project or from vrt itself.
+ */
+function isInstalled(name: string, directory: string): boolean {
+	return [pathToFileURL(resolve(directory, 'package.json')).href, import.meta.url].some((from) => {
+		try {
+			createRequire(from).resolve(name);
+			return true;
+		} catch {
+			return false;
+		}
+	});
 }
 
 /**

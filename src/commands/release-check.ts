@@ -4,6 +4,7 @@ import semver from 'semver';
 import { releaseError } from '../core/errors.js';
 import { info } from '../core/log.js';
 import { changelogSection, distTag, isPrerelease, readManifests } from '../lib/release-plan.js';
+import { readOwnPackage } from '../lib/own-package.js';
 
 /**
  * Options for {@link releaseCheck}.
@@ -112,9 +113,5 @@ export function releaseCheck(directory: string, tag: string, options: ReleaseChe
  * Returns the version of this tool from its own package.json.
  */
 export function getToolVersion(): string {
-	// the same relative path from src/commands/ and dist/commands/
-	const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
-		version: string;
-	};
-	return pkg.version;
+	return readOwnPackage().version;
 }

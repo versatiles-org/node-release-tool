@@ -1,6 +1,6 @@
 /**
  * Building source maps for the tests, i.e. the opposite of `lib/sourcemap.ts`.
- * Not part of the published package, see `tsconfig.build.json`.
+ * Not part of the published package, see `scripts/build.ts`.
  */
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

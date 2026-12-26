@@ -23,6 +23,14 @@ Tools used for:
 npm i -D @versatiles/release-tool
 ```
 
+The package contains nearly everything it needs. Only `vrt doc-typescript` needs [TypeDoc](https://typedoc.org):
+
+```bash
+npm i -D typedoc
+```
+
+`vrt deps-graph` uses the TypeScript and Svelte compilers of your project.
+
 # configure scripts
 
 You need to configure the scripts in the package.json:

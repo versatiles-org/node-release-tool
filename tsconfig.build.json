@@ -3,7 +3,8 @@
 	"compilerOptions": {
 		"outDir": "dist",
 		"noEmit": false,
-		"sourceMap": true
+		"emitDeclarationOnly": true
 	},
-	"exclude": ["src/**/*.test.ts", "src/test/**"]
+	"include": [],
+	"files": ["src/lib/changelog.ts", "src/lib/git.ts"]
 }

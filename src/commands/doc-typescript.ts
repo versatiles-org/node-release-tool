@@ -1,5 +1,9 @@
-import * as td from 'typedoc';
+import type { Application } from 'typedoc';
 import { panic, warn } from '../core/log.js';
+import { readOwnPackage } from '../lib/own-package.js';
+
+/** The function that a TypeDoc plugin exports as `load`. */
+type TypedocPlugin = (app: Application) => void;
 
 /**
  * Output format for generated TypeScript documentation.
@@ -22,6 +26,9 @@ export interface TypescriptDocOptions {
 
 /**
  * Generates TypeScript documentation using TypeDoc.
+ *
+ * TypeDoc is an optional peer dependency, which only projects that use this command have to install.
+ * The plugins of the formats are part of vrt.
  *
  * Supports multiple output formats:
  * - `markdown`: Standard Markdown files using typedoc-plugin-markdown
@@ -49,11 +56,8 @@ export async function generateTypescriptDocs(options: TypescriptDocOptions): Pro
 	const format = options.format ?? 'markdown';
 	const isMarkdown = format !== 'html';
 
-	const plugin = [
-		isMarkdown && 'typedoc-plugin-markdown',
-		format === 'wiki' && 'typedoc-github-wiki-theme',
-		format === 'html' && 'typedoc-github-theme',
-	].filter(Boolean) as string[];
+	const td = await loadTypedoc();
+	const plugin = await loadPlugins(format);
 
 	const app = await td.Application.bootstrapWithPlugins(
 		{
@@ -97,4 +101,33 @@ export async function generateTypescriptDocs(options: TypescriptDocOptions): Pro
 
 	if (app.logger.hasWarnings()) warn('Warnings found during validation');
 	if (app.logger.hasErrors()) panic('Errors found during validation');
+}
+
+/**
+ * Loads TypeDoc, or stops with the command that installs it.
+ */
+async function loadTypedoc(): Promise<typeof import('typedoc')> {
+	try {
+		return await import('typedoc');
+	} catch (error) {
+		// anything else is a problem inside of the installed package
+		if ((error as NodeJS.ErrnoException).code !== 'ERR_MODULE_NOT_FOUND') throw error;
+		const range = readOwnPackage().peerDependencies.typedoc;
+		panic(`"vrt doc-typescript" needs TypeDoc, please run: npm install --save-dev "typedoc@${range}"`);
+	}
+}
+
+/**
+ * Loads the plugins of a format. They are passed to TypeDoc as functions instead of names, so that
+ * they can be bundled with vrt. They import TypeDoc themselves, so it has to be loaded first.
+ */
+async function loadPlugins(format: DocFormat): Promise<TypedocPlugin[]> {
+	if (format === 'html') {
+		// @ts-expect-error: the package has no type declarations
+		return [((await import('typedoc-github-theme')) as { load: TypedocPlugin }).load];
+	}
+	// the Markdown plugins declare their own kind of application, which the first one turns it into
+	const plugins = [(await import('typedoc-plugin-markdown')).load as TypedocPlugin];
+	if (format === 'wiki') plugins.push((await import('typedoc-github-wiki-theme')).load as TypedocPlugin);
+	return plugins;
 }

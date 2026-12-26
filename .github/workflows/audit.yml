@@ -1,0 +1,32 @@
+name: Audit
+
+# Users of the package can not see vulnerabilities in the bundled packages with their own
+# `npm audit`, so they are also checked when nothing is committed.
+on:
+   schedule:
+      - cron: '23 5 * * 1'
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+jobs:
+   audit:
+      name: Audit bundled packages
+      runs-on: ubuntu-latest
+      steps:
+         - name: Checkout
+           uses: actions/checkout@v7
+
+         - name: Setup Node
+           uses: actions/setup-node@v7
+           with:
+              node-version: 24
+
+         # The log is public, so it only says that there is something to look at.
+         - name: Audit
+           run: |
+              if ! npm audit --package-lock-only > /dev/null 2>&1; then
+                 echo '::error::Please run "npm audit" locally.'
+                 exit 1
+              fi

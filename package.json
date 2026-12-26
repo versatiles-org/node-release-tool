@@ -7,13 +7,15 @@
   },
   "files": [
     "dist/**/*.js",
-    "dist/**/*.d.ts"
+    "dist/**/*.d.ts",
+    "dist/THIRD-PARTY-LICENSES.txt",
+    "dist/assets"
   ],
   "scripts": {
     "build": "npm run build:node && npm run doc",
     "prepare": "husky",
-    "build:node": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/index.js",
-    "check": "npm run lint && npm run typecheck && npm run build && npm run test && npm run format:check",
+    "build:node": "tsx scripts/build.ts && tsc -p tsconfig.build.json",
+    "check": "npm run lint && npm run typecheck && npm run build && npm run test && npm run test:package && npm run format:check",
     "dev": "tsx src/index.ts",
     "doc": "npm run doc:command && npm run doc:graph",
     "doc:command": "tsx src/index.ts doc-command vrt | tsx src/index.ts doc-insert README.md '# Command'",
@@ -23,10 +25,11 @@
     "lint": "eslint . --color",
     "prepack": "npm run build",
     "release": "tsx src/index.ts release",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
     "test:coverage": "vitest --run --coverage",
     "test": "vitest --run",
-    "upgrade": "tsx src/index.ts deps-upgrade"
+    "upgrade": "tsx src/index.ts deps-upgrade",
+    "test:package": "tsx scripts/test-package.ts"
   },
   "author": "Michael Kreil <versatiles@michael-kreil.de>",
   "license": "Unlicense",
@@ -54,37 +57,46 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@inquirer/select": "^7.1.0",
     "@schemastore/package": "^1.0.7",
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.12",
     "@types/picomatch": "^4.0.3",
     "@types/semver": "^7.8.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "commander": "^15.1.0",
+    "dependency-cruiser": "^18.9.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.1",
     "mdast-util-to-markdown": "^2.2.6",
+    "npm-check-updates": "^23.1.1",
+    "picomatch": "^4.0.7",
     "prettier": "^3.10.3",
+    "remark": "^15.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-stringify": "^11.0.0",
+    "semver": "^7.8.6",
     "tsx": "^4.23.16",
+    "typedoc": "^0.28.20",
+    "typedoc-github-theme": "^0.4.0",
+    "typedoc-github-wiki-theme": "^2.1.1",
+    "typedoc-plugin-markdown": "^4.14.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@inquirer/select": "^7.1.0",
-    "commander": "^15.1.0",
-    "dependency-cruiser": "^18.9.1",
-    "elkjs": "^0.12.2",
-    "npm-check-updates": "^23.1.1",
-    "picomatch": "^4.0.7",
-    "remark": "^15.0.1",
-    "remark-gfm": "^4.0.1",
-    "remark-stringify": "^11.0.0",
-    "semver": "^7.8.6",
-    "typedoc": "^0.28.20",
-    "typedoc-github-theme": "^0.4.0",
-    "typedoc-github-wiki-theme": "^2.1.1",
-    "typedoc-plugin-markdown": "^4.14.1"
+    "elkjs": "^0.12.2"
+  },
+  "peerDependencies": {
+    "typedoc": "^0.28.20"
+  },
+  "peerDependenciesMeta": {
+    "typedoc": {
+      "optional": true
+    }
   },
   "lint-staged": {
     "*.{ts,js,json,md,yml,yaml}": "prettier --write",
