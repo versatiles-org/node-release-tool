@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import ncu from 'npm-check-updates';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, relative } from 'path';
 import { gtr, maxSatisfying, satisfies, validRange } from 'semver';
 import { formatError, validationError } from '../core/errors.js';
 import { check, info, panic, warn } from '../core/log.js';
@@ -85,6 +85,8 @@ interface VulnerabilityCounts {
  */
 interface NewerVersion {
 	name: string;
+	/** The workspace package that declares it, relative to the project, or "" for the project itself. */
+	workspace: string;
 	/** The range declared in package.json. */
 	declared: string;
 	version: string;
@@ -112,8 +114,8 @@ const REMOVE_TREE = { recursive: true, force: true, maxRetries: 10, retryDelay: 
 const SIBLING_BACKUP = 'node_modules.vrt-backup';
 
 /**
- * Upgrades the dependencies in a package.json file within their declared ranges and installs them
- * in the specified directory.
+ * Upgrades the dependencies in a package.json file, and in those of its workspace packages, within
+ * their declared ranges and installs them in the specified directory.
  *
  * This function performs the following steps:
  * 1. Backs up `package.json` and `package-lock.json` so a failed upgrade can be rolled back.
@@ -146,17 +148,27 @@ const SIBLING_BACKUP = 'node_modules.vrt-backup';
 export async function upgradeDependencies(directory: string, options: UpgradeOptions = {}): Promise<void> {
 	const shell = new Shell(directory);
 	const packageFilename = join(directory, 'package.json');
+	const workspaces = readWorkspaceDirectories(directory).filter((path) =>
+		existsSync(join(directory, path, 'package.json')),
+	);
 	const lockFilename = join(directory, 'package-lock.json');
 
 	// Snapshot the current state before anything is modified, so a failed upgrade can be undone.
-	// Both files are small enough to keep in memory; the installed modules are not, so they are
+	// These files are small enough to keep in memory; the installed modules are not, so they are
 	// parked in a temporary directory (see below) instead.
 	const packageBackup = readFileSync(packageFilename, 'utf8');
 	const lockBackup = existsSync(lockFilename) ? readFileSync(lockFilename, 'utf8') : null;
+	const workspaceBackups = workspaces.map((path): [filename: string, content: string] => {
+		const filename = join(directory, path, 'package.json');
+		return [filename, readFileSync(filename, 'utf8')];
+	});
+	const packageBackups = new Map([[packageFilename, packageBackup], ...workspaceBackups]);
 
 	let rules: IgnoreRules;
+	let workspaceNames: string[];
 	try {
 		rules = parseIgnoreRules(packageBackup, options.ignore);
+		workspaceNames = workspaceBackups.flatMap(([, content]) => (JSON.parse(content) as { name?: string }).name ?? []);
 	} catch (error) {
 		// nothing has been modified yet, so report the misconfiguration and stop
 		panic(formatError(error));
@@ -165,6 +177,9 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 	for (const [name, rule] of rules) {
 		info(rule === true ? `Ignoring dependency "${name}"` : `Ignoring versions of "${name}" outside of "${rule}"`);
 	}
+
+	// Workspace packages that depend on each other use the local version, not one from npm.
+	workspaceNames.forEach((name) => rules.set(name, true));
 
 	// Ignoring peer ranges produces upgrades that cannot be installed, so the CLI turns this
 	// on by default; as a library option it stays opt-in.
@@ -200,7 +215,7 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 	 * own `node_modules`, and would reuse those just like the ones of the project itself.
 	 */
 	function parkModules(): void {
-		const directories = [directory, ...readWorkspaceDirectories(directory).map((path) => join(directory, path))];
+		const directories = [directory, ...workspaces.map((path) => join(directory, path))];
 		directories.forEach((path, index) => {
 			const from = join(path, 'node_modules');
 			if (!existsSync(from)) return;
@@ -243,7 +258,11 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 			}
 		};
 
-		const restoredPackage = attempt('restore package.json', () => writeFileSync(packageFilename, packageBackup));
+		const restoredPackage = Array.from(packageBackups)
+			.map(([filename, content]) =>
+				attempt(`restore ${relative(directory, filename)}`, () => writeFileSync(filename, content)),
+			)
+			.every(Boolean);
 		const restoredLock = attempt('restore package-lock.json', () => {
 			if (lockBackup === null) {
 				rmSync(lockFilename, { force: true });
@@ -309,6 +328,32 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 	}
 
 	/**
+	 * Raises the versions in a single package.json.
+	 */
+	async function upgradePackageFile(packageFile: string): Promise<void> {
+		await ncu({
+			cwd: directory,
+			// must be absolute: ncu resolves a relative packageFile against process.cwd(), not `cwd`
+			packageFile,
+			upgrade: true,
+			peer,
+			target,
+			...(rejected.length > 0 ? { reject: rejected } : {}),
+			...(limited.size > 0
+				? {
+						// limited packages stay inside the range declared in package.json, so that
+						// patches keep coming in instead of being blocked by a rejected major version
+						target: (name: string): UpgradeTarget => (limited.has(name) ? 'semver' : target),
+						filterResults: (name: string, { upgradedVersion }: { upgradedVersion: string }): boolean => {
+							const range = limited.get(name);
+							return range === undefined || satisfies(upgradedVersion, range);
+						},
+					}
+				: {}),
+		});
+	}
+
+	/**
 	 * Undoes the upgrade when the process is asked to stop, e.g. with Ctrl+C, instead of leaving
 	 * the project without its modules.
 	 */
@@ -330,33 +375,17 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
 		// away next, and ncu still loads parts of itself while it runs. Everything after it only
 		// uses code that is already loaded.
 		await step('Upgrade all dependencies', async () => {
-			await ncu({
-				cwd: directory,
-				// must be absolute: ncu resolves a relative packageFile against process.cwd(), not `cwd`
-				packageFile: packageFilename,
-				upgrade: true,
-				peer,
-				target,
-				...(rejected.length > 0 ? { reject: rejected } : {}),
-				...(limited.size > 0
-					? {
-							// limited packages stay inside the range declared in package.json, so that
-							// patches keep coming in instead of being blocked by a rejected major version
-							target: (name: string): UpgradeTarget => (limited.has(name) ? 'semver' : target),
-							filterResults: (name: string, { upgradedVersion }: { upgradedVersion: string }): boolean => {
-								const range = limited.get(name);
-								return range === undefined || satisfies(upgradedVersion, range);
-							},
-						}
-					: {}),
-			});
+			// one after the other, so that every package.json is upgraded within its own ranges
+			for (const packageFile of packageBackups.keys()) await upgradePackageFile(packageFile);
 		});
 
 		// Only informs, so a failed lookup is no reason to roll back.
 		const newer =
 			target === 'semver'
 				? await step('Look for newer versions outside of the declared ranges', () =>
-						findNewerVersions(shell, directory, peer, rules).catch((error: unknown) => formatError(error)),
+						findNewerVersions(shell, directory, workspaces, peer, rules).catch((error: unknown) =>
+							formatError(error),
+						),
 					)
 				: [];
 
@@ -419,17 +448,36 @@ export async function upgradeDependencies(directory: string, options: UpgradeOpt
  *
  * @param shell - A shell in the project directory.
  * @param directory - The project directory.
+ * @param workspaces - The directories of its workspace packages, relative to it.
  * @param peer - Whether to respect peer dependency ranges.
  * @param rules - The ignore rules.
- * @returns The newer versions, sorted by package name.
+ * @returns The newer versions, by package.json and sorted by package name.
  */
 async function findNewerVersions(
 	shell: Shell,
 	directory: string,
+	workspaces: string[],
 	peer: boolean,
 	rules: IgnoreRules,
 ): Promise<NewerVersion[]> {
-	const packageFile = join(directory, 'package.json');
+	const newer: NewerVersion[] = [];
+	for (const workspace of ['', ...workspaces]) {
+		newer.push(...(await findNewerVersionsOf(shell, directory, workspace, peer, rules)));
+	}
+	return newer;
+}
+
+/**
+ * Like {@link findNewerVersions}, for a single package.json.
+ */
+async function findNewerVersionsOf(
+	shell: Shell,
+	directory: string,
+	workspace: string,
+	peer: boolean,
+	rules: IgnoreRules,
+): Promise<NewerVersion[]> {
+	const packageFile = join(directory, workspace, 'package.json');
 	const { dependencies, devDependencies, optionalDependencies } = JSON.parse(
 		readFileSync(packageFile, 'utf8'),
 	) as Record<string, Record<string, string> | undefined>;
@@ -469,6 +517,7 @@ async function findNewerVersions(
 	return Array.from(latest)
 		.map(([name, version]) => ({
 			name,
+			workspace,
 			declared: parseDeclaration(name, declared[name] ?? '').range,
 			version,
 			limited: rules.has(name),
@@ -496,8 +545,9 @@ function formatNewerVersions(newer: NewerVersion[]): string {
 		newer
 			.filter((entry) => entry.limited === limited)
 			.map(
-				({ name, declared, version }) =>
-					`    ${name.padEnd(nameWidth)}  ${declared.padEnd(declaredWidth)} → ${version}`,
+				({ name, workspace, declared, version }) =>
+					`    ${name.padEnd(nameWidth)}  ${declared.padEnd(declaredWidth)} → ${version}` +
+					(workspace === '' ? '' : ` (${workspace})`),
 			);
 
 	const lines = ['Newer versions are available outside of the declared ranges:'];

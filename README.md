@@ -82,6 +82,8 @@ vrt deps-upgrade --ignore 'path-to-regexp@<7.0.0' --ignore typescript
 
 Command line entries are merged into the configured ones and win in case of a conflict.
 
+In a workspace, `deps-upgrade` also upgrades the package.json of every workspace package, except for dependencies on each other. The `ignore` field is only read from the package.json in the project directory, and applies to all of them.
+
 # Trimming a noisy dependency graph
 
 For repos with high fan-out, `deps-graph` accepts repeatable globs to collapse or drop nodes:

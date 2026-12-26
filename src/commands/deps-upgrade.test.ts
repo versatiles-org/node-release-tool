@@ -108,7 +108,7 @@ const PACKAGE_CONTENT = '{"name":"demo","dependencies":{"is-odd":"^2.0.0"}}';
 /** Sets the content of the mocked package.json. */
 function mockPackageContent(content: string): void {
 	vi.mocked(readFileSync).mockImplementation((filename) =>
-		filename === PACKAGE_JSON ? content : 'old package-lock.json',
+		String(filename).endsWith('package.json') ? content : 'old package-lock.json',
 	);
 }
 
@@ -454,6 +454,85 @@ describe('upgradeDependencies', () => {
 			await expect(upgradeDependencies('/test/directory')).rejects.toThrow('rename failed');
 
 			expect(vi.mocked(renameSync)).toHaveBeenLastCalledWith(RESCUED_MODULES, MODULES);
+		});
+
+		describe('with dependencies', () => {
+			const CORE_JSON = '/test/directory/packages/core/package.json';
+			const CLI_JSON = '/test/directory/packages/cli/package.json';
+			const CONTENT: Record<string, string> = {
+				[PACKAGE_JSON]: '{"name":"root","devDependencies":{"is-odd":"^2.0.0"}}',
+				[CORE_JSON]: '{"name":"core","dependencies":{"is-odd":"^1.0.0"}}',
+				[CLI_JSON]: '{"name":"cli","dependencies":{"core":"^1.0.0","is-odd":"^3.0.0"}}',
+				[LOCK_FILE]: 'old package-lock.json',
+			};
+
+			beforeEach(() => {
+				vi.mocked(readFileSync).mockImplementation((filename) => CONTENT[String(filename)]);
+			});
+
+			afterEach(() => {
+				vi.mocked(ncu).mockReset();
+			});
+
+			it('should upgrade every package.json, but not the workspace packages themselves', async () => {
+				await upgradeDependencies('/test/directory', { target: 'latest' });
+
+				expect(vi.mocked(ncu).mock.calls.map(([options]) => options)).toMatchObject(
+					[PACKAGE_JSON, CORE_JSON, CLI_JSON].map((packageFile) => ({
+						packageFile,
+						upgrade: true,
+						target: 'latest',
+						reject: ['core', 'cli'],
+					})),
+				);
+			});
+
+			it('should restore every package.json when the upgrade fails', async () => {
+				failCommand(INSTALL);
+
+				await expect(upgradeDependencies('/test/directory')).rejects.toThrow(`${INSTALL} failed`);
+
+				expect(vi.mocked(writeFileSync).mock.calls).toStrictEqual(
+					[PACKAGE_JSON, CORE_JSON, CLI_JSON, LOCK_FILE].map((filename) => [filename, CONTENT[filename]]),
+				);
+			});
+
+			it('should compare newer versions with the ranges of each package.json', async () => {
+				vi.mocked(ncu).mockImplementation(async (options): Promise<Record<string, string>> => {
+					if (options?.upgrade) return {};
+					options?.filterResults?.('is-odd', {
+						currentVersion: '',
+						currentVersionSemver: [],
+						upgradedVersion: '3.0.1',
+						upgradedVersionSemver: { semver: '3.0.1' } as never,
+					});
+					return { 'is-odd': '^3.0.1' };
+				});
+
+				await upgradeDependencies('/test/directory', { peer: true });
+
+				expect(vi.mocked(warn).mock.calls).toStrictEqual([
+					[
+						[
+							'Newer versions are available outside of the declared ranges:',
+							'    is-odd  ^2.0.0 → 3.0.1',
+							'    is-odd  ^1.0.0 → 3.0.1 (packages/core)',
+							'  run "vrt deps-upgrade --target latest" to upgrade to them',
+						].join('\n'),
+					],
+				]);
+			});
+
+			it('should skip workspace directories without a package.json', async () => {
+				vi.mocked(existsSync).mockImplementation((path) => path !== CLI_JSON);
+
+				await upgradeDependencies('/test/directory', { target: 'latest' });
+
+				expect(vi.mocked(ncu).mock.calls.map(([options]) => options?.packageFile)).toStrictEqual([
+					PACKAGE_JSON,
+					CORE_JSON,
+				]);
+			});
 		});
 	});
 
