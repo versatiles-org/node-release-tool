@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-26
+
+### Features
+
+- **deps-upgrade:** upgrade the package.json of workspace packages as well ([61c52c7](https://github.com/versatiles-org/node-release-tool/commit/61c52c745bdfcb525b2542ed12c6e658ede56c14))
+
+### Build System
+
+- publish vrt as a bundle with elkjs as its only dependency ([c520a5c](https://github.com/versatiles-org/node-release-tool/commit/c520a5cf772db20a3725ac92b5ac81f3788692ab))
+
 ## [3.0.0] - 2026-12-25
 
 ### Breaking Changes
